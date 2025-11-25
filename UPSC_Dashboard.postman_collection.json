@@ -1,0 +1,74 @@
+{
+	"info": {
+		"_postman_id": "f39bf0a2-ce4e-4c1f-958d-9d20b88e3142",
+		"name": "UPSC Dashboard",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "5024127"
+	},
+	"item": [
+		{
+			"name": "dashboard-stats",
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"exec": [
+							"const client_id = \"6C4F3E9E\";\r",
+							"const client_secret = \"dd3616917572aa6c96af72afb405a13d\";\r",
+							"\r",
+							"// Timestamp\r",
+							"const ts = Math.floor(Date.now() / 1000); // current UNIX timestamp\r",
+							"\r",
+							"// Generate HMAC using SHA-256\r",
+							"const CryptoJS = require('crypto-js');\r",
+							"const hmac_str = client_secret + client_id + ts;\r",
+							"const hmac = CryptoJS.SHA256(hmac_str).toString(CryptoJS.enc.Hex);\r",
+							"\r",
+							"// Set values as environment or global variables\r",
+							"pm.environment.set(\"client_id\", client_id);\r",
+							"pm.environment.set(\"hmac\", hmac);\r",
+							"pm.environment.set(\"ts\", ts);"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"protocolProfileBehavior": {
+				"disableBodyPruning": true
+			},
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\r\n        \"auth_set\": {\r\n        \"client_id\": \"{{client_id}}\",\r\n        \"hmac\": \"{{hmac}}\",\r\n        \"ts\": \"{{ts}}\"\r\n    }\r\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "https://nd-upsc-api.dl6.in/dashboard-stats",
+					"protocol": "https",
+					"host": [
+						"nd-upsc-api",
+						"dl6",
+						"in"
+					],
+					"path": [
+						"dashboard-stats"
+					]
+				}
+			},
+			"response": []
+		}
+	]
+}
+

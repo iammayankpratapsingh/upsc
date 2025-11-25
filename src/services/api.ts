@@ -1,8 +1,7 @@
 import type { ApiRecord, DashboardData, DashboardFilters, FilterOptions } from '../types';
 
-const API_URL =
-  import.meta.env.VITE_DASHBOARD_API ??
-  'https://aviktechnosoft.com/dic/dic.php?action=list&seed=1&page=1&per_page=100';
+const DASHBOARD_STATS_API =
+  import.meta.env.VITE_DASHBOARD_STATS_API ?? '/api/dashboard-stats';
 const API_TIMEOUT = 10_000;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,55 +53,56 @@ const buildFilterOptions = (records: ApiRecord[]) => {
   };
 };
 
-interface ApiResponse {
-  success?: boolean;
-  data?: ApiRecord[];
-  meta?: {
-    page?: number;
-    per_page?: number;
-    total_pages?: number;
-    total_records?: number;
+interface DashboardStatsResponse {
+  status: string;
+  code: number;
+  message: string;
+  request_id: string;
+  datetime: string;
+  fetched_at?: string;
+  data?: {
+    last_updated?: string;
+    stats?: ApiRecord[];
   };
 }
 
-const createBaseUrl = () => {
-  try {
-    return new URL(API_URL);
-  } catch (error) {
-    console.error('Invalid API URL', error);
-    return null;
-  }
-};
+interface DashboardStatsResult {
+  records: ApiRecord[];
+  lastUpdated: string;
+}
 
-const fetchPage = async (page: number, controller: AbortController): Promise<ApiResponse> => {
-  const base = createBaseUrl();
-  if (!base) throw new Error('Invalid API URL');
-  base.searchParams.set('page', String(page));
-  if (!base.searchParams.has('per_page')) {
-    base.searchParams.set('per_page', '100');
-  }
-  const response = await fetch(base, {
+const normalizeDate = (date?: string) => (date ? date.replaceAll('/', '-') : '');
+
+const mapStatsToRecords = (stats?: ApiRecord[]) =>
+  (stats ?? []).map((stat) => ({
+    ...stat,
+    exam_date: normalizeDate(stat.exam_date),
+  }));
+
+const fetchDashboardStats = async (
+  controller: AbortController,
+): Promise<DashboardStatsResult> => {
+  const response = await fetch(DASHBOARD_STATS_API, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     signal: controller.signal,
   });
+
   if (!response.ok) {
-    throw new Error(`API responded with status ${response.status}`);
-  }
-  return (await response.json()) as ApiResponse;
-};
-
-const fetchAllRecords = async (controller: AbortController): Promise<ApiRecord[]> => {
-  const firstPage = await fetchPage(1, controller);
-  const totalPages = firstPage.meta?.total_pages ?? 1;
-  const records = [...(firstPage.data ?? [])];
-
-  for (let page = 2; page <= totalPages; page += 1) {
-    const pageData = await fetchPage(page, controller);
-    records.push(...(pageData.data ?? []));
+    throw new Error(`Proxy responded with status ${response.status}`);
   }
 
-  return records;
+  const parsed = (await response.json()) as DashboardStatsResponse;
+  if (parsed.status !== 'success') {
+    throw new Error(parsed.message || 'Dashboard stats proxy error');
+  }
+
+  const fetchedAt = parsed.fetched_at ?? parsed.data?.last_updated ?? new Date().toISOString();
+
+  return {
+    records: mapStatsToRecords(parsed.data?.stats),
+    lastUpdated: fetchedAt,
+  };
 };
 
 const createEmptyFilters = (): FilterOptions => ({
@@ -114,7 +114,7 @@ const createEmptyFilters = (): FilterOptions => ({
   verificationModes: ['All Modes'],
 });
 
-const createEmptyDashboardData = (filters?: FilterOptions): DashboardData => ({
+const createEmptyDashboardData = (filters?: FilterOptions, lastUpdated?: string): DashboardData => ({
   summary: {
     totalAdmits: 0,
     automatedLogins: 0,
@@ -130,12 +130,16 @@ const createEmptyDashboardData = (filters?: FilterOptions): DashboardData => ({
   studentsPerSession: [],
   table: [],
   filters: filters ?? createEmptyFilters(),
-  lastUpdated: new Date().toISOString(),
+  lastUpdated: lastUpdated ?? new Date().toISOString(),
 });
 
-const toDashboardData = (records: ApiRecord[], filters?: DashboardFilters): DashboardData => {
+const toDashboardData = (
+  records: ApiRecord[],
+  filters?: DashboardFilters,
+  lastUpdated?: string,
+): DashboardData => {
   if (!records.length) {
-    return createEmptyDashboardData();
+    return createEmptyDashboardData(undefined, lastUpdated);
   }
 
   const filtered = applyFilters(records, filters);
@@ -216,7 +220,7 @@ const toDashboardData = (records: ApiRecord[], filters?: DashboardFilters): Dash
     studentsPerSession: toDistribution(sessionTotals),
     table,
     filters: buildFilterOptions(records),
-    lastUpdated: new Date().toISOString(),
+    lastUpdated: lastUpdated ?? new Date().toISOString(),
   };
 };
 
@@ -227,16 +231,16 @@ export const fetchDashboardData = async (
   const timeout = setTimeout(() => controller.abort(), API_TIMEOUT);
 
   try {
-    const records = await fetchAllRecords(controller);
-  if (!records.length) {
-    return createEmptyDashboardData();
-  }
+    const { records, lastUpdated } = await fetchDashboardStats(controller);
+    if (!records.length) {
+      return createEmptyDashboardData(undefined, lastUpdated);
+    }
 
-  return toDashboardData(records, filters);
+    return toDashboardData(records, filters, lastUpdated);
   } catch (error) {
     console.error('fetchDashboardData error', error);
     await wait(500);
-  return createEmptyDashboardData();
+    return createEmptyDashboardData();
   } finally {
     clearTimeout(timeout);
   }
